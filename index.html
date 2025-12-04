@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini AI Chatbot</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for better scroll and sticky elements */
+        #chat-container {
+            height: calc(100vh - 6rem); /* Full viewport height minus header/footer */
+            overflow-y: auto;
+            scroll-behavior: smooth;
+        }
+
+        /* Styling for the messages */
+        .message-bubble {
+            max-width: 85%;
+            padding: 10px 15px;
+            border-radius: 1.5rem;
+            margin-bottom: 1rem;
+            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
+        }
+        .user-bubble {
+            background-color: #3b82f6; /* Blue-500 */
+            color: white;
+            align-self: flex-end;
+            border-bottom-right-radius: 0.25rem;
+        }
+        .model-bubble {
+            background-color: #f3f4f6; /* Gray-100 */
+            color: #1f2937; /* Gray-800 */
+            align-self: flex-start;
+            border-bottom-left-radius: 0.25rem;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 flex flex-col h-screen font-sans">
+
+    <!-- Header -->
+    <header class="bg-white p-4 shadow-md z-10">
+        <h1 class="text-2xl font-bold text-gray-800">🤖 Gemini Chat Helper</h1>
+    </header>
+
+    <!-- Chat Container -->
+    <main id="chat-container" class="flex-grow p-4 space-y-4 flex flex-col">
+        <!-- Initial Welcome Message -->
+        <div class="message-bubble model-bubble self-start">
+            Hello! I'm your Gemini AI Chat Helper. Ask me anything to get started!
+        </div>
+        <!-- Messages will be injected here -->
+    </main>
+
+    <!-- Input Area -->
+    <footer class="bg-white p-4 border-t border-gray-200 sticky bottom-0 z-10">
+        <div class="flex items-center max-w-3xl mx-auto">
+            <input type="text" id="user-input" placeholder="Type your message..."
+                   class="flex-grow p-3 border border-gray-300 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500 transition duration-150"
+                   onkeydown="if(event.key === 'Enter') sendMessage()">
+            <button id="send-button" onclick="sendMessage()"
+                    class="ml-3 p-3 bg-blue-600 text-white rounded-full hover:bg-blue-700 transition duration-150 active:scale-95 disabled:bg-blue-400 flex items-center justify-center">
+                <svg id="send-icon" class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path>
+                </svg>
+                <div id="loading-spinner" class="hidden spinner"></div>
+            </button>
+        </div>
+    </footer>
+
+    <script>
+        // Global variables
+        let chatHistory = [];
+        const API_KEY = ""; // Leave as "" for the environment to inject the key
+        const MODEL_NAME = "gemini-2.5-flash-preview-09-2025";
+        const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${API_KEY}`;
+        const MAX_RETRIES = 5;
+
+        const chatContainer = document.getElementById('chat-container');
+        const userInput = document.getElementById('user-input');
+        const sendButton = document.getElementById('send-button');
+        const sendIcon = document.getElementById('send-icon');
+        const loadingSpinner = document.getElementById('loading-spinner');
+
+        /**
+         * Converts Markdown text (which the Gemini API usually returns) to HTML for display.
+         * Basic support for bold, italics, and new lines.
+         * @param {string} markdownText - The text to convert.
+         * @returns {string} The HTML string.
+         */
+        function markdownToHtml(markdownText) {
+            let html = markdownText
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') // Bold
+                .replace(/\*(.*?)\*/g, '<em>$1</em>') // Italics
+                .replace(/\n/g, '<br>'); // Newlines
+            return html;
+        }
+
+        /**
+         * Adds a message bubble to the chat container.
+         * @param {string} text - The message text.
+         * @param {string} role - 'user' or 'model'.
+         */
+        function addMessageToUI(text, role) {
+            const wrapper = document.createElement('div');
+            wrapper.className = `w-full flex ${role === 'user' ? 'justify-end' : 'justify-start'}`;
+
+            const bubble = document.createElement('div');
+            bubble.className = `message-bubble ${role === 'user' ? 'user-bubble' : 'model-bubble'}`;
+            
+            // Convert model's markdown response to basic HTML
+            bubble.innerHTML = role === 'model' ? markdownToHtml(text) : text;
+            
+            wrapper.appendChild(bubble);
+            chatContainer.appendChild(wrapper);
+
+            // Scroll to the latest message
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        /**
+         * Toggles the loading state of the UI.
+         * @param {boolean} isLoading - Whether the app is currently loading.
+         */
+        function setLoadingState(isLoading) {
+            userInput.disabled = isLoading;
+            sendButton.disabled = isLoading;
+            sendIcon.classList.toggle('hidden', isLoading);
+            loadingSpinner.classList.toggle('hidden', !isLoading);
+            if (isLoading) {
+                // Simple spinner animation (using inline style for simplicity)
+                loadingSpinner.style.width = '24px';
+                loadingSpinner.style.height = '24px';
+                loadingSpinner.style.border = '4px solid rgba(255, 255, 255, 0.3)';
+                loadingSpinner.style.borderTop = '4px solid white';
+                loadingSpinner.style.borderRadius = '50%';
+                loadingSpinner.style.animation = 'spin 1s linear infinite';
+            }
+        }
+
+        // Define spin animation for the spinner
+        const styleSheet = document.createElement("style");
+        styleSheet.type = "text/css";
+        styleSheet.innerText = "@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }";
+        document.head.appendChild(styleSheet);
+
+
+        /**
+         * Calls the Gemini API with exponential backoff for resilience.
+         * @param {Array<Object>} history - The full conversation history.
+         * @param {number} attempt - Current retry attempt (starts at 1).
+         * @returns {Promise<string>} The generated text response.
+         */
+        async function callGeminiAPI(history, attempt = 1) {
+            const payload = {
+                contents: history,
+            };
+
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    if (response.status === 429 && attempt < MAX_RETRIES) {
+                        const delay = Math.pow(2, attempt) * 1000; // Exponential delay: 2s, 4s, 8s...
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        return callGeminiAPI(history, attempt + 1);
+                    }
+                    throw new Error(`API Request failed with status: ${response.status}`);
+                }
+
+                const result = await response.json();
+                const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                if (!text) {
+                    throw new Error("Invalid response structure or empty text from API.");
+                }
+
+                return text;
+
+            } catch (error) {
+                console.error("Gemini API Error:", error);
+                // Return a user-friendly error message
+                throw new Error("Sorry, I encountered an error. Please try again or check the console for details.");
+            }
+        }
+
+        /**
+         * Main function to handle sending a message.
+         */
+        async function sendMessage() {
+            const message = userInput.value.trim();
+            if (!message) return;
+
+            // 1. Update UI and State
+            setLoadingState(true);
+            userInput.value = ''; // Clear input immediately
+            addMessageToUI(message, 'user');
+
+            // 2. Prepare history for API
+            const userPart = { role: "user", parts: [{ text: message }] };
+            chatHistory.push(userPart);
+            
+            let modelResponseText = '';
+
+            try {
+                // 3. Call API
+                modelResponseText = await callGeminiAPI(chatHistory);
+                
+                // 4. Update UI and State with Model's response
+                addMessageToUI(modelResponseText, 'model');
+
+                // 5. Add model response to history for next turn
+                const modelPart = { role: "model", parts: [{ text: modelResponseText }] };
+                chatHistory.push(modelPart);
+
+            } catch (error) {
+                // 6. Handle error UI
+                const errorMessage = error.message.includes("Sorry, I encountered an error") 
+                    ? error.message 
+                    : "An unexpected error occurred. Please check the browser console.";
+                addMessageToUI(errorMessage, 'model');
+                
+                // Optionally remove the user's last message from history if the model failed to respond
+                chatHistory.pop(); 
+            } finally {
+                // 7. Reset Loading State
+                setLoadingState(false);
+                userInput.focus(); // Focus input for quick follow-up
+            }
+        }
+
+        // Initial setup for the loading spinner's appearance
+        loadingSpinner.innerHTML = '<div class="w-6 h-6 border-4 border-t-4 border-blue-200 border-t-white rounded-full animate-spin"></div>';
+
+    </script>
+</body>
+</html>
